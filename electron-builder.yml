@@ -1,0 +1,30 @@
+appId: local.traffy.app
+productName: Traffy
+directories:
+  buildResources: build
+  output: dist
+files:
+  - out/**
+  - package.json
+  - resources/**
+asarUnpack:
+  - resources/**
+  - node_modules/koffi/**
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  icon: resources/icon.png
+win:
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+  icon: resources/icon.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  target: [AppImage, deb]
+  category: Network
+  icon: resources/icon.png

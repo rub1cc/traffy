@@ -1,0 +1,159 @@
+# Traffy
+
+A desktop app for watching and changing the HTTP/HTTPS traffic of every app on your computer.
+Runs on macOS, Windows and Linux, built with Electron. Its design language is shared with Lokal and written
+down in [`DESIGN.md`](DESIGN.md).
+
+- **All traffic, grouped by app and by domain**: each connection is traced back to the process that opened it.
+- **HTTPS decryption** with a local root certificate. Hosts that pin certificates are detected and passed through automatically.
+- **Map Local**: answer matching requests with a file or inline text.
+- **Rewrite**: set or remove headers, replace or find-and-replace bodies, change status codes.
+- **Breakpoints**: pause a request or response, edit it, then Execute or Abort.
+- **Block List & Allow List**: hide noisy traffic, block it, or list only what you care about.
+- **Network conditions**: bandwidth and latency presets (3G, Edge, LTE…) or a custom profile.
+- **Replay**, **copy as cURL** and **HAR export**.
+- **Overview**: totals, requests and bandwidth over time, status codes, top apps and domains.
+- **AI agents (MCP)**: let coding agents read, mock and replay traffic, if you allow it.
+- WebSockets and non-decrypted HTTPS still show up, as connections with byte counts.
+
+## Build & run
+
+Requires Node 22+.
+
+```sh
+npm install
+npm run dev            # run with hot reload
+npm test               # proxy, CA, rules and MCP tests
+npm run typecheck
+npm run dist:mac       # or dist:win / dist:linux → dist/
+```
+
+First run: a short setup walks you through **trusting the certificate** (the OS asks for confirmation) and
+**starting capture** (points the system HTTP/HTTPS proxy at `127.0.0.1:9090`). On Linux desktops other than
+GNOME, set the proxy by hand; Traffy shows the address.
+
+## Architecture and performance
+
+Three processes, so neither the proxy nor the UI can stall the other:
+
+| Process | Does | Never does |
+|---|---|---|
+| **Engine** (utility process, `src/engine`) | proxy, TLS, rules, flow store, filtering, sorting, MCP server | touch the DOM or Electron APIs |
+| **Resolver** (worker thread in the engine) | maps a connection to its app (libproc via FFI on macOS, `GetExtendedTcpTable` on Windows, `/proc` on Linux) | block the proxy |
+| **Main** (`src/main`) | windows, menus, system proxy, certificate trust, dialogs | see traffic |
+| **Renderer** (`src/renderer`) | draw | hold the traffic list |
+
+- The renderer talks to the engine directly over a `MessagePort`; main isn't in the data path.
+- The engine filters and sorts, and pushes only the ~100 rows around the visible range, at most every 150 ms.
+  The table keeps about 35 rows in the DOM whatever the list size.
+- The selected request's detail is pushed separately (throttled while it's still streaming); bodies
+  are decoded in the engine and capped for display.
+- Bodies stream through unless a rewrite or breakpoint needs them whole; up to 20 MB each is kept, with
+  a 768 MB total budget and a 25k-request cap (oldest trimmed first).
+
+Measured on an M-series Mac with 20,000 requests through the proxy: about 8,000 requests/s with no
+failures, the UI at a steady 60 fps (worst frame 18 ms), jumping to row 12,000 in about 60 ms, and a
+search over all 20k in about 160 ms.
+
+## Platforms
+
+| | macOS | Windows | Linux |
+|---|---|---|---|
+| System proxy | `networksetup` (admin prompt if needed) | per-user WinINet settings | GNOME `gsettings`; elsewhere set it by hand |
+| Trust certificate | login keychain | current user's Root store | system anchors + NSS (Chrome) |
+| App names and icons | yes | yes | yes (process name) |
+
+Traffy turns the system proxy off when it quits or crashes. `TRAFFY_NO_SYSTEM_PROXY=1` disables all
+system proxy changes, and `TRAFFY_DATA_DIR=<dir>` uses another data folder (handy for testing).
+
+## Icons
+
+`npm run icons` renders `resources/icon.png` (the app icon) and the renderer's `icon.png` / `logo.png` from
+`assets/logo-source.png`, with the same tile as Lokal's icon. electron-builder makes `.icns` and `.ico` from it.
+
+## Removing the certificate / uninstalling
+
+- **Settings → Certificate → Remove certificate…** deletes Traffy's certificate *and* its trust setting.
+- From a terminal (works even if the app won't open):
+
+```sh
+Traffy --status        # certificate + proxy state
+Traffy --remove-cert   # remove certificate + trust
+Traffy --proxy-off     # turn the system proxy off
+Traffy --uninstall     # all of the above + delete data
+```
+
+On macOS the executable is `Traffy.app/Contents/MacOS/Traffy`. Traffy always turns the system proxy off when it
+quits or crashes. If your internet stops working after a crash, run `--proxy-off`.
+
+## Layout
+
+- **Overview** (top of the sidebar, ⌘0 / Ctrl+0): click an app or domain to jump to its requests.
+- **Request details** sit on the right or at the bottom: use the two panel buttons at the top right of the toolbar
+  (⌥⌘] / ⌥⌘[). Clicking the active one hides the panel. Drag the divider to resize; the size is remembered.
+- Columns can be resized, reordered by dragging, and shown or hidden from the header's right-click menu.
+- The request URL shows the host in bold and query parameter names in colour.
+- The toolbar shows whether Traffy is capturing, paused or stopped, and the address it listens on.
+- The bar under the list turns the Block List and Allow List on or off; click a name to edit its rules.
+
+## Filtering
+
+- Chips above the list filter by type (JSON, HTML, JS, CSS, Images, Media, WebSocket, Encrypted), Errors and Modified.
+  A chip is a shortcut for a `Type · Equals · <chip>` row in the filter bar, so it combines with other filter rows; All removes it.
+- **Search** (next to the chips) matches URL, method, status and app; Esc clears it.
+- **Filters** (or ⇧⌘F) opens rule rows: *field · operator · value*. Fields: URL, host, path,
+  query string, request/response headers and bodies (decompressed), method, status (numbers or patterns like `4xx`),
+  content type, app, duration, body sizes. Operators: contains, doesn't contain, equals, starts/ends with, regex,
+  and =, ≠, >, ≥, <, ≤ for numbers. Combine rows with *all* or *any*; ⌘↩ adds a row, Esc hides the bar.
+  **Save…** keeps a filter under a name in the **Saved** menu.
+
+## Block List & Allow List (Tools)
+
+Each rule matches a URL pattern (wildcard or regex, any or one method), an app (name or bundle id), or both.
+
+- **Block List** actions:
+  - **Hide**: the request goes through but isn't listed (good for noisy telemetry).
+  - **Block & Hide**: Traffy answers 403 and doesn't list it.
+  - **Block & Show**: Traffy answers 403 and lists it with a red Blocked tag.
+  Host-wide patterns such as `example.com/*` also refuse encrypted connections, even without decryption.
+- **Allow List**: when on, only matching traffic is listed and decrypted. HTTPS that no allow rule could match
+  passes through as an untouched encrypted tunnel, so apps that reject Traffy's certificate keep working.
+  (A URL rule is judged by its host part before decrypting; regex rules always decrypt.)
+- Right-click a request → **Hide or Block** to create a rule for its host or app in one click.
+- Rules that name an app make a new connection wait up to 0.4 s for Traffy to identify the app.
+  Very short-lived command-line processes may exit before they can be identified.
+
+## AI agents (MCP)
+
+Traffy can be used by coding agents (Claude Code, Codex, anything that speaks MCP) to read your traffic and,
+if you allow it, mock, rewrite, pause, replay and throttle it.
+
+1. **Settings → Agents → Allow AI agents to connect** (off by default).
+2. Copy the setup for your agent from the same pane. Either form works:
+   - **Command** (starts Traffy in the background when needed), using the exact command shown in Settings.
+   - **Streamable HTTP**: `http://127.0.0.1:9091/mcp` with header `Authorization: Bearer <token>`.
+
+Safety:
+- Listens on 127.0.0.1 only; every request needs the access token (stored in the data folder's `agent-token`,
+  readable only by you). Browser pages from other origins are refused.
+- Each group of tools has its own switch: read traffic, wait & replay, edit rules, capture & throttling, resolve paused requests.
+  Disabled tools tell the agent which switch to ask for.
+- `Authorization`, `Cookie`, `Set-Cookie`, API-key and token-like headers and query values show to agents as `‹hidden›`
+  unless you turn on **Show secret values**. Replays and edited paused requests still send the real values.
+- Tool results label headers and bodies as untrusted network data.
+- Settings → Agents shows which agent called which tool; the sidebar shows when an agent is connected.
+
+Tools: `get_status`, `list_traffic`, `get_request`, `list_apps`, `list_domains`, `export_curl`, `export_har`,
+`wait_for_request`, `replay_request`, `list_rules`, `create_map_local`, `create_rewrite`, `create_breakpoint`,
+`update_rule`, `delete_rule`, `set_rule_kinds`, `set_capture`, `clear_traffic`,
+`set_network_condition`, `list_paused`, `resolve_paused`.
+
+## Notes
+
+- Command-line tools ignore the system proxy: `export http_proxy=http://127.0.0.1:9090 https_proxy=http://127.0.0.1:9090`.
+  Node also needs `NODE_EXTRA_CA_CERTS=<data folder>/traffy-ca.pem` (Settings → Certificate has the exact line).
+- Firefox uses its own certificate store.
+- Decrypted traffic is spoken as HTTP/1.1; clients that require HTTP/2 only fall back to a tunnel.
+- The data folder holds the CA key, `settings.json` and `rules.json`:
+  `~/Library/Application Support/Traffy` (macOS), `%APPDATA%\Traffy` (Windows), `~/.config/Traffy` (Linux).
+  Set `TRAFFY_DATA_DIR` to use another one, and `TRAFFY_NO_SYSTEM_PROXY=1` to never touch the system proxy.

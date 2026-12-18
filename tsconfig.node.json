@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "paths": { "@shared/*": ["./src/shared/*"] }
+  },
+  "include": ["electron.vite.config.ts", "vitest.config.mts", "test/**/*", "src/main/**/*", "src/engine/**/*", "src/preload/**/*", "src/shared/**/*"]
+}
