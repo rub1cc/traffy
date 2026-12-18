@@ -80,11 +80,11 @@ function hostMenu(host: string, state: EngineState) {
   const bypassed = state.settings.bypassHosts.some((p) => p.toLowerCase() === host.toLowerCase());
   const pinned = state.settings.pinnedHosts.some((p) => p.toLowerCase() === host.toLowerCase());
   return [
-    { label: "Copy Host", icon: "copy", onSelect: () => bridge.copy(host) },
+    { label: "Copy host", icon: "copy", onSelect: () => bridge.copy(host) },
     "separator" as const,
     bypassed || pinned
-      ? { label: "Decrypt This Host", icon: "unlock", onSelect: () => decryptHost(state, host) }
-      : { label: "Don't Decrypt This Host", icon: "lock", onSelect: () => dontDecryptHost(state, host) },
+      ? { label: "Decrypt this host", icon: "unlock", onSelect: () => decryptHost(state, host) }
+      : { label: "Don't decrypt this host", icon: "lock", onSelect: () => dontDecryptHost(state, host) },
   ];
 }
 

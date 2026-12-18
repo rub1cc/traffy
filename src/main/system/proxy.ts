@@ -9,8 +9,12 @@ export interface ProxyResult {
   message?: string;
 }
 
-/** For development and tests: never touch the real system proxy. */
-const disabled = () => process.env.TRAFFY_NO_SYSTEM_PROXY === "1";
+/**
+ * For development and tests: never touch the real system proxy. `1` refuses to start capture;
+ * `dry-run` lets capture turn on and off (for demos and UI tests) without changing anything.
+ */
+const disabled = () => process.env.TRAFFY_NO_SYSTEM_PROXY === "1" || dryRun();
+const dryRun = () => process.env.TRAFFY_NO_SYSTEM_PROXY === "dry-run";
 
 // ---------- macOS ----------
 
@@ -165,6 +169,8 @@ async function linuxStatus(port: number): Promise<boolean> {
 // ---------- public ----------
 
 export class SystemProxy {
+  /** In dry-run mode capture is only pretended, so its on/off state lives here. */
+  private dryOn = false;
   private readonly backupFile: string;
   supported = process.platform === "darwin" || process.platform === "win32";
   note?: string;
@@ -178,10 +184,14 @@ export class SystemProxy {
       this.supported = await hasCommand("gsettings");
       if (!this.supported) this.note = "Set your desktop's HTTP and HTTPS proxy to 127.0.0.1 and Traffy's port.";
     }
-    if (disabled()) this.note = "System proxy changes are disabled (TRAFFY_NO_SYSTEM_PROXY).";
+    if (disabled() && !dryRun()) this.note = "System proxy changes are disabled (TRAFFY_NO_SYSTEM_PROXY).";
   }
 
   async enable(port: number): Promise<ProxyResult> {
+    if (dryRun()) {
+      this.dryOn = true;
+      return { ok: true };
+    }
     if (disabled()) return { ok: false, message: this.note };
     switch (process.platform) {
       case "darwin": {
@@ -201,6 +211,7 @@ export class SystemProxy {
   }
 
   async disable(): Promise<ProxyResult> {
+    this.dryOn = false;
     if (disabled()) return { ok: true };
     switch (process.platform) {
       case "darwin":
@@ -235,6 +246,7 @@ export class SystemProxy {
 
   /** Whether the OS currently sends HTTP and HTTPS to 127.0.0.1:`port`. */
   async isActive(port: number): Promise<boolean> {
+    if (dryRun()) return this.dryOn;
     switch (process.platform) {
       case "darwin":
         return macStatus(port);

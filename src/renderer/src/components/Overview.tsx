@@ -16,7 +16,7 @@ const UP = "#e76624";
 const RESULT = {
   ok: { color: "var(--green)", label: "Success" },
   bad: { color: "var(--red)", label: "Errors" },
-  pending: { color: "var(--amber)", label: "In Progress" },
+  pending: { color: "var(--amber)", label: "In progress" },
 } as const;
 const CLASS_COLOR: Record<string, string> = {
   "1xx": "var(--muted)",
@@ -475,7 +475,7 @@ export function Overview({
             legend={[
               { color: RESULT.ok.color, label: "Success", value: count(s.successes) },
               { color: RESULT.bad.color, label: "Errors", value: count(s.errors) },
-              { color: RESULT.pending.color, label: "In Progress", value: count(s.pending) },
+              { color: RESULT.pending.color, label: "In progress", value: count(s.pending) },
             ]}
             table={<BucketTable s={s} />}
           >

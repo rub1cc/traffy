@@ -1,5 +1,9 @@
 # Traffy
 
+[![Traffy demo: see live traffic per app, answer a request with Map Local, change a live response with a breakpoint](docs/traffy-demo.gif)](docs/traffy-demo.mp4)
+
+<sub>52-second demo with sound: [docs/traffy-demo.mp4](docs/traffy-demo.mp4)</sub>
+
 A desktop app for watching and changing the HTTP/HTTPS traffic of every app on your computer.
 Runs on macOS, Windows and Linux, built with Electron. Its design language is shared with Lokal and written
 down in [`DESIGN.md`](DESIGN.md).
@@ -70,6 +74,30 @@ system proxy changes, and `TRAFFY_DATA_DIR=<dir>` uses another data folder (hand
 
 `npm run icons` renders `resources/icon.png` (the app icon) and the renderer's `icon.png` / `logo.png` from
 `assets/logo-source.png`, with the same tile as Lokal's icon. electron-builder makes `.icns` and `.ico` from it.
+
+## Demo video
+
+`npm run demo` re-records [`docs/traffy-demo.mp4`](docs/traffy-demo.mp4) from the real app. It builds the app,
+records it (`demo/record.mjs`), then mixes and encodes the result (`demo/compose.mjs`) into `demo/out/`, which git ignores.
+The recording takes about a minute and puts an app window on screen. You need `ffmpeg` on your `PATH`; on macOS the
+sample apps also use `iconutil`, which ships with the system.
+
+- **Nothing of yours is used.** The app runs with its own data folder (`demo/.cache/data`, wiped each run), proxy port
+  9290, agent port 9291 and DevTools port 9334. It runs with `TRAFFY_NO_SYSTEM_PROXY=dry-run`, so Start capture never
+  touches the system proxy. The traffic comes from two sample apps, `Acme Store` and `Acme Worker`
+  (`demo/sample/client.mjs`, run on copies of Node), talking to a sample server on port 8787
+  (`demo/sample/server.mjs`) under made-up `*.acme.localhost` hosts. If a port is taken, the recorder stops and says so.
+- **The recorder drives the real UI** through the Chrome DevTools Protocol, with real mouse and key events. The cursor,
+  click ripples, title cards and window buttons are drawn on top by `demo/lib/overlay.js`. Frames are captured at
+  1920×1080 with timestamps. `demo/out/timeline.json` logs each scene's start, every click, and when each sound plays.
+- **Audio** lives in `demo/assets/`: `voice.mp3` (all seven lines in one take), `music.mp3`, `click.mp3`, `whoosh.mp3`
+  and `chime.mp3`. The voiceover is split into lines at its pauses with `silencedetect` and normalised to −16 LUFS.
+  The music sits about 10 dB under the voice and is ducked further while the voice plays. The composer refuses to run if
+  a line is silent or a scene is shorter than its line. It writes the measured loudness to `demo/out/report.json`.
+- **To publish a new take**, copy `demo/out/traffy-demo.mp4` to `docs/`, then remake the GIF:
+  `ffmpeg -i docs/traffy-demo.mp4 -vf "fps=10,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" docs/traffy-demo.gif`
+- After changing only the mix, `npm run demo:compose` rebuilds the video from the last recording.
+- If a scene fails, `DEMO_KEEP=1 node demo/record.mjs` leaves the app running for inspection on DevTools port 9334.
 
 ## Removing the certificate / uninstalling
 
@@ -156,4 +184,5 @@ Tools: `get_status`, `list_traffic`, `get_request`, `list_apps`, `list_domains`,
 - Decrypted traffic is spoken as HTTP/1.1; clients that require HTTP/2 only fall back to a tunnel.
 - The data folder holds the CA key, `settings.json` and `rules.json`:
   `~/Library/Application Support/Traffy` (macOS), `%APPDATA%\Traffy` (Windows), `~/.config/Traffy` (Linux).
-  Set `TRAFFY_DATA_DIR` to use another one, and `TRAFFY_NO_SYSTEM_PROXY=1` to never touch the system proxy.
+  Set `TRAFFY_DATA_DIR` to use another one, and `TRAFFY_NO_SYSTEM_PROXY=1` to never touch the system proxy
+  (`TRAFFY_NO_SYSTEM_PROXY=dry-run` also lets Start capture switch on, without changing anything).

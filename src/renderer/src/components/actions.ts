@@ -4,6 +4,7 @@ import { newAccessRule, newBreakpoint, newMapLocal, newMatcher, newRewrite } fro
 import { bridge, engine } from "../lib/engine";
 import type { Page, ToolsTab } from "../lib/nav";
 import { utf8 } from "../lib/util";
+import { formatJSON, jsonError, looksLikeJSON } from "./CodeEditor";
 import { notify, type MenuItem } from "./ui";
 
 const setRules = (state: EngineState, patch: Partial<RuleSet>) => engine.send("setRules", { ...state.rules, ...patch });
@@ -43,10 +44,15 @@ export async function addMapLocal(state: EngineState, f: FlowRow): Promise<strin
     matcher: newMatcher({ pattern: urlOf(f), method: f.method }),
     statusCode: f.status ?? 200,
     headers: keep.map((h) => `${h.name}: ${h.value}`).join("\n"),
-    body: (d && utf8(d.responseBody.bytes)) ?? "",
+    body: readable((d && utf8(d.responseBody.bytes)) ?? ""),
   });
   setRules(state, { mapLocal: [...state.rules.mapLocal, rule] });
   return rule.id;
+}
+
+/** JSON bodies arrive minified; open them pretty-printed so they're easy to edit. */
+function readable(body: string): string {
+  return body.length < 1_000_000 && looksLikeJSON(body) && !jsonError(body) ? formatJSON(body, false) : body;
 }
 
 export function addBreakpoint(state: EngineState, f: FlowRow): string {
@@ -121,7 +127,7 @@ export function flowMenu(
     if (applied.length) {
       for (const t of applied) {
         items.push({
-          label: `Show ${TAG_SHORT[t]} Rule`,
+          label: `Show ${TAG_SHORT[t]} rule`,
           onSelect: () => {
             const id = f.ruleIds[t];
             if (!id) return notify(`The ${TAG_SHORT[t]} rule used for this request no longer exists.`, "warning");
@@ -143,16 +149,16 @@ export function flowMenu(
     items.push(
       f.isTunnel
         ? { label: `Decrypt ${f.host}`, icon: "unlock", onSelect: () => decryptHost(state, f.host) }
-        : { label: `Don't Decrypt ${f.host}`, icon: "lock", onSelect: () => dontDecryptHost(state, f.host) }
+        : { label: `Don't decrypt ${f.host}`, icon: "lock", onSelect: () => dontDecryptHost(state, f.host) }
     );
     items.push("separator");
     const block = (byApp: boolean, action: AccessAction) => () => nav({ kind: "tools", tab: "blockList", focus: addAccessRule(state, f, byApp, action) });
     items.push({
-      label: "Hide or Block",
+      label: "Hide or block",
       icon: "block",
       submenu: [
-        { label: `Hide Requests to ${f.host}`, onSelect: block(false, "Hide") },
-        ...(f.app ? [{ label: `Hide Requests from ${f.app.name}`, onSelect: block(true, "Hide") }] : []),
+        { label: `Hide requests to ${f.host}`, onSelect: block(false, "Hide") },
+        ...(f.app ? [{ label: `Hide requests from ${f.app.name}`, onSelect: block(true, "Hide") }] : []),
         "separator" as const,
         { label: `Block ${f.host}`, onSelect: block(false, "Block & Show") },
         ...(f.app ? [{ label: `Block ${f.app.name}`, onSelect: block(true, "Block & Show") }] : []),
