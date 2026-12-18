@@ -192,19 +192,21 @@ export function TrafficTable({
   const anchor = useRef<number>(-1);
   const contextMenu = useContextMenu();
 
-  // Tell the engine which slice we need, at most once per frame.
+  // Tell the engine which slice we need: at most once per frame while scrolling, or right away (measure).
   const raf = useRef(0);
+  const measure = useCallback(() => {
+    cancelAnimationFrame(raf.current);
+    const el = body.current;
+    if (!el) return;
+    const top = el.scrollTop;
+    const height = el.clientHeight;
+    setViewport({ top, height });
+    engine.send("setRange", Math.floor(top / ROW), Math.ceil(height / ROW) + 1);
+  }, []);
   const report = useCallback(() => {
     cancelAnimationFrame(raf.current);
-    raf.current = requestAnimationFrame(() => {
-      const el = body.current;
-      if (!el) return;
-      const top = el.scrollTop;
-      const height = el.clientHeight;
-      setViewport({ top, height });
-      engine.send("setRange", Math.floor(top / ROW), Math.ceil(height / ROW) + 1);
-    });
-  }, []);
+    raf.current = requestAnimationFrame(measure);
+  }, [measure]);
   useLayoutEffect(() => {
     report();
     const ro = new ResizeObserver(report);
@@ -226,12 +228,18 @@ export function TrafficTable({
 
   const rowAt = useCallback((i: number): FlowRow | undefined => (win ? win.rows[i - win.start] : undefined), [win]);
 
-  const scrollToIndex = useCallback((i: number) => {
+  /** Bring row i into view under the sticky header. `center` puts an off-screen row in the middle (for jumps from elsewhere). */
+  const scrollToIndex = useCallback((i: number, center = false) => {
     const el = body.current;
     if (!el) return;
-    const top = i * ROW;
-    if (top < el.scrollTop) el.scrollTop = top;
-    else if (top + ROW > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW - el.clientHeight;
+    const head = (el.querySelector(".thead") as HTMLElement | null)?.offsetHeight ?? 0;
+    const visible = el.clientHeight - head;
+    const top = i * ROW; // row top, measured from the first row
+    const inView = top >= el.scrollTop && top + ROW <= el.scrollTop + visible;
+    if (inView) return;
+    if (center) el.scrollTop = Math.max(0, top + ROW / 2 - visible / 2);
+    else if (top < el.scrollTop) el.scrollTop = top;
+    else el.scrollTop = top + ROW - visible;
   }, []);
 
   // When the selection changes from outside the table (a replay, "Replay of #N"), scroll it into view
@@ -241,10 +249,13 @@ export function TrafficTable({
     reveal.current = selectedId;
   }, [selectedId]);
   useEffect(() => {
-    if (reveal.current === null || reveal.current !== selectedId || !win || win.selectedIndex < 0) return;
+    // Wait for the engine's position of *this* selection, not one left over from the previous one.
+    if (reveal.current === null || reveal.current !== selectedId || !win || win.selectedId !== selectedId || win.selectedIndex < 0) return;
     reveal.current = null;
-    scrollToIndex(win.selectedIndex);
-  }, [win, selectedId, scrollToIndex]);
+    scrollToIndex(win.selectedIndex, true);
+    // Ask for the rows there now rather than on the next frame, which a background window may not get soon.
+    measure();
+  }, [win, selectedId, scrollToIndex, measure]);
 
   const onRowMouseDown = useCallback(
     (e: React.MouseEvent, f: FlowRow, index: number) => {

@@ -226,7 +226,7 @@ export class FlowStore {
     }
     if (this.windowDirty) {
       const w = this.window();
-      const key = `${w.version}:${w.start}:${w.rows.length}:${w.selectedIndex}:${w.total}:${w.rows.map((r) => r.id).join(",")}`;
+      const key = `${w.version}:${w.start}:${w.rows.length}:${w.selectedId}@${w.selectedIndex}:${w.total}:${w.rows.map((r) => r.id).join(",")}`;
       // Rows can change without the list changing (status arrives), so revisions count too.
       const revs = w.rows.reduce((n, r) => n + (this.byId.get(r.id)?.revision ?? 0), 0);
       const fullKey = `${key}:${revs}`;
@@ -249,7 +249,7 @@ export class FlowStore {
     const rows: FlowRow[] = [];
     for (let i = start; i < end; i++) rows.push(this.matched[i].toRow());
     const sel = this.selected === null ? -1 : this.matched.findIndex((f) => f.id === this.selected);
-    return { total: this.flows.length, matched: this.matched.length, start, rows, version: this.version, selectedIndex: sel };
+    return { total: this.flows.length, matched: this.matched.length, start, rows, version: this.version, selectedIndex: sel, selectedId: this.selected };
   }
 
   /** Ids of matched flows in [from, to] (inclusive), for range selection. */

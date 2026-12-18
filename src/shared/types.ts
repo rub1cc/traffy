@@ -234,6 +234,8 @@ export interface TrafficWindow {
   version: number;
   /** Position of the selected flow in the matched list, or -1. */
   selectedIndex: number;
+  /** Which flow selectedIndex belongs to, so the UI never scrolls to a previous selection's position. */
+  selectedId: number | null;
 }
 
 export interface HostCount {

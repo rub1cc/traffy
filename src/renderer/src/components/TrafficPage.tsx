@@ -259,10 +259,12 @@ export function TrafficPage({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [multi, setMulti] = useState<Set<number>>(new Set());
 
-  const select = useCallback((id: number | null) => {
-    setSelectedId(id);
-    engine.send("select", id);
-  }, []);
+  const select = useCallback((id: number | null) => setSelectedId(id), []);
+  // The engine follows the selection from here, not from each caller: an effect re-sends it after
+  // anything that cleared it (React's development double-mount runs the unmount cleanup below).
+  useEffect(() => {
+    engine.send("select", selectedId);
+  }, [selectedId]);
   useEffect(() => engine.on("reconnect", () => engine.send("select", selectedId)), [selectedId]);
   useEffect(
     () =>
