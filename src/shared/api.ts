@@ -34,6 +34,8 @@ export interface EngineApi {
   har(ids: number[]): string;
   /** Full decoded body, for saving to a file. */
   body(id: number, which: "request" | "response"): { bytes: Uint8Array; name: string } | null;
+  /** Captured responses for these URLs (latest 2xx each, decoded), for rendering an HTML preview offline. */
+  assets(urls: string[]): ({ bytes: Uint8Array; type: string } | null)[];
 
   // settings, rules and controls
   updateSettings(patch: Partial<Settings>): void;

@@ -287,7 +287,7 @@ export function Inspector({
               (side === "response" && d.status === undefined && d.state !== "failed" ? (
                 <div className="pane-empty">{d.state === "paused" ? "Paused at a breakpoint" : "Waiting for the response…"}</div>
               ) : (
-                <BodyView key={`${d.id}-${side}`} body={body} flowId={d.id} which={side} headers={headers} />
+                <BodyView key={`${d.id}-${side}`} body={body} flowId={d.id} which={side} headers={headers} url={urlOf(d)} />
               ))}
             {effectiveTab === "raw" && <pre className="code raw">{rawText(d, side)}</pre>}
           </div>

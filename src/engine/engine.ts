@@ -356,6 +356,27 @@ export class Engine implements McpHost, EngineApi {
     return JSON.stringify(harDocument(flows), null, 2);
   }
 
+  assets(urls: string[]): ({ bytes: Uint8Array; type: string } | null)[] {
+    const want = new Set(urls.slice(0, 400));
+    const found = new Map<string, Flow>();
+    const flows = this.store.all();
+    for (let i = flows.length - 1; i >= 0 && found.size < want.size; i--) {
+      const f = flows[i];
+      const status = f.status ?? 0;
+      if (status < 200 || status >= 300 || f.state !== "completed" || found.has(f.url) || !want.has(f.url)) continue;
+      found.set(f.url, f);
+    }
+    let budget = 16 * 1024 * 1024; // inlined as base64 into the preview, so keep it modest
+    return urls.map((url) => {
+      const f = found.get(url);
+      if (!f || !want.has(url)) return null;
+      const bytes = decodedBody(f.responseBody.bytes, f.responseHeaders);
+      if (!bytes.length || bytes.length > 8 * 1024 * 1024 || bytes.length > budget) return null;
+      budget -= bytes.length;
+      return { bytes, type: (f.responseContentType ?? "").split(";")[0].trim().toLowerCase() };
+    });
+  }
+
   body(id: number, which: "request" | "response"): { bytes: Uint8Array; name: string } | null {
     const f = this.store.get(id);
     if (!f) return null;

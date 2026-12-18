@@ -32,7 +32,7 @@ const engine = new Engine({
 
 const PUBLIC = new Set([
   "setQuery", "setRange", "select", "idsBetween", "idAt", "overview", "detail", "clear", "remove", "snapshot",
-  "curl", "urls", "har", "body", "updateSettings", "setRules", "setNetworkCondition",
+  "curl", "urls", "har", "body", "assets", "updateSettings", "setRules", "setNetworkCondition",
   "resolvePaused", "replay", "regenerateCA", "regenerateAgentToken", "clearAgentLog", "restartProxy",
 ]);
 

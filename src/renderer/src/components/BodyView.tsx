@@ -2,11 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import type { BodyPayload, HeaderField } from "@shared/types";
 import { bytes } from "@shared/format";
 import { bridge, engine } from "../lib/engine";
-import { utf8 } from "../lib/util";
+import { cx, utf8 } from "../lib/util";
+import { highlightHtmlLines, looksLikeMarkup, prettyHtml } from "../lib/markup";
+import { HtmlPreview } from "./HtmlPreview";
 import { Button, Segmented, notify } from "./ui";
 
 const HIGHLIGHT_LIMIT = 600_000;
 const HEX_LIMIT = 64 * 1024;
+/** Markup bigger than this is shown as it came: formatting it would stall the window. */
+const MARKUP_LIMIT = 2_000_000;
 
 export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -82,9 +86,24 @@ export function KeyValues({ rows, empty }: { rows: { name: string; value: string
   );
 }
 
-type Kind = "empty" | "image" | "json" | "form" | "text" | "binary";
+type Kind = "empty" | "image" | "json" | "markup" | "form" | "text" | "binary";
 
-export function BodyView({ body, flowId, which, headers }: { body: BodyPayload; flowId: number; which: "request" | "response"; headers: HeaderField[] }) {
+const isMarkupType = (ct: string) => /html|xml|svg/.test(ct);
+
+export function BodyView({
+  body,
+  flowId,
+  which,
+  headers,
+  url,
+}: {
+  body: BodyPayload;
+  flowId: number;
+  which: "request" | "response";
+  headers: HeaderField[];
+  /** The request URL: relative links in an HTML preview resolve against it. */
+  url: string;
+}) {
   const ct = (body.contentType ?? "").toLowerCase();
   const text = useMemo(() => (ct.startsWith("image/") && !ct.includes("svg") ? null : utf8(body.bytes)), [body.bytes, ct]);
   const pretty = useMemo(() => (text !== null && text.length < 20_000_000 ? prettyJson(text) : null), [text]);
@@ -95,12 +114,27 @@ export function BodyView({ body, flowId, which, headers }: { body: BodyPayload; 
         ? "image"
         : pretty !== null
           ? "json"
+          : text !== null && (isMarkupType(ct) || looksLikeMarkup(text))
+            ? "markup"
           : text !== null && ct.includes("x-www-form-urlencoded")
             ? "form"
             : text !== null
               ? "text"
               : "binary";
-  const [mode, setMode] = useState<"pretty" | "raw">("pretty");
+  // A web page (not XML) can also be shown rendered. That's the costliest view, so it's built only when asked for.
+  const previewable = kind === "markup" && (ct.includes("html") || (!ct && /^\s*<(!doctype html|html)/i.test(text!.slice(0, 200))));
+  const [mode, setMode] = useState<"preview" | "pretty" | "raw">("pretty");
+  // Once built, the preview stays mounted (hidden) so switching views doesn't rebuild it. It goes with the selection.
+  const [previewed, setPreviewed] = useState(false);
+  useEffect(() => {
+    if (mode === "preview") setPreviewed(true);
+  }, [mode]);
+  // Formatted once, the first time Pretty is shown, then kept while this request is selected.
+  const [formatted, setFormatted] = useState(false);
+  if (!formatted && kind === "markup" && mode === "pretty") setFormatted(true);
+  const tooBig = kind === "markup" && text!.length > MARKUP_LIMIT;
+  const markup = useMemo(() => (formatted && !tooBig ? prettyHtml(text!) : null), [formatted, tooBig, text]);
+  const markupHtml = useMemo(() => (markup !== null && markup.length <= HIGHLIGHT_LIMIT ? highlightHtmlLines(markup) : null), [markup]);
 
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [imgSize, setImgSize] = useState<string | null>(null);
@@ -112,7 +146,7 @@ export function BodyView({ body, flowId, which, headers }: { body: BodyPayload; 
   }, [body.bytes, ct, kind]);
 
   const copy = () => {
-    const s = kind === "json" && mode === "pretty" ? pretty! : text;
+    const s = kind === "json" && mode === "pretty" ? pretty! : kind === "markup" && mode === "pretty" ? (markup ?? text) : text;
     if (s === null) return notify("Binary bodies can't be copied as text. Use Save instead.", "warning");
     bridge.copy(s);
     notify("Copied.");
@@ -122,24 +156,29 @@ export function BodyView({ body, flowId, which, headers }: { body: BodyPayload; 
     if (full) await bridge.saveFile(full.name, full.bytes);
   };
 
+  const highlighted = useMemo(
+    () => (kind === "json" && mode === "pretty" && pretty!.length <= HIGHLIGHT_LIMIT ? highlightJson(pretty!) : null),
+    [kind, mode, pretty]
+  );
+
   if (kind === "empty") {
     const declared = headers.find((h) => h.name.toLowerCase() === "content-length")?.value;
     return <div className="pane-empty">{body.size > 0 ? "The body wasn't captured." : declared && declared !== "0" ? "No body captured." : "No body"}</div>;
   }
 
-  const highlighted = kind === "json" && mode === "pretty" && pretty!.length <= HIGHLIGHT_LIMIT ? highlightJson(pretty!) : null;
 
   return (
     <div className="body-view">
       <div className="body-bar">
-        {(kind === "json" || kind === "form") && (
+        {(kind === "json" || kind === "form" || kind === "markup") && (
           <Segmented
             size="sm"
             value={mode}
             onChange={setMode}
             options={[
-              { value: "pretty", label: kind === "json" ? "Pretty" : "Fields" },
-              { value: "raw", label: "Raw" },
+              { value: "raw" as const, label: "Raw" },
+              { value: "pretty" as const, label: kind === "form" ? "Fields" : "Pretty" },
+              ...(previewable ? [{ value: "preview" as const, label: "Preview" }] : []),
             ]}
           />
         )}
@@ -172,6 +211,22 @@ export function BodyView({ body, flowId, which, headers }: { body: BodyPayload; 
           ) : (
             <pre className="code">{mode === "pretty" ? pretty : text}</pre>
           ))}
+        {kind === "markup" && (mode === "preview" || previewed) && (
+          <div className="preview-slot" hidden={mode !== "preview"}>
+            <HtmlPreview html={text!} url={url} />
+          </div>
+        )}
+        {kind === "markup" && mode === "pretty" && tooBig && (
+          <div className="pane-note">Too large to format ({bytes(text!.length)}). Showing it as received.</div>
+        )}
+        {kind === "markup" &&
+          mode === "pretty" &&
+          (markupHtml !== null ? (
+            <pre className="code pretty lines" dangerouslySetInnerHTML={{ __html: markupHtml }} />
+          ) : (
+            <pre className={cx("code", markup !== null && "pretty")}>{markup ?? text}</pre>
+          ))}
+        {kind === "markup" && mode === "raw" && <pre className="code">{text}</pre>}
         {kind === "form" && (mode === "pretty" ? <KeyValues rows={formItems(text!)} empty="No fields" /> : <pre className="code">{text}</pre>)}
         {kind === "text" && <pre className="code">{text}</pre>}
         {kind === "binary" && (
