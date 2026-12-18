@@ -322,7 +322,8 @@ body.row-resizing, body.row-resizing * { cursor: row-resize !important; user-sel
 .menu-shortcut { font: 11px var(--mono); color: var(--faint); margin-left: 16px; }
 .menu-sub-arrow { margin-left: 8px; }
 .menu-item.sub-open { background: var(--active); }
-.menu-list.submenu { position: fixed; top: 0; left: 0; max-height: calc(100vh - 16px); overflow-y: auto; }
+/* Placed in window coordinates by MenuList's anchor. right/bottom: auto undo the dropdown defaults, which stretched it. */
+.menu-list.submenu { position: fixed; top: 0; left: 0; right: auto; bottom: auto; max-height: calc(100vh - 16px); overflow-y: auto; }
 /* The context menu's wrapper is placed at the pointer; the list inside it flows normally. */
 .context-menu { position: fixed; z-index: 40; }
 .context-menu > .menu-list { position: static; max-height: calc(100vh - 16px); overflow-y: auto; }

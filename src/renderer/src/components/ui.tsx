@@ -276,21 +276,39 @@ export type MenuItem =
   | "separator"
   | { heading: string };
 
+type Anchor = { top: number; left: number; right: number };
+
 function MenuList({
   items,
   onClose,
   style,
   className,
   autoFocus = true,
+  anchor,
 }: {
   items: MenuItem[];
   onClose: () => void;
   style?: React.CSSProperties;
   className?: string;
   autoFocus?: boolean;
+  /** For a submenu: where its parent item is on screen. It sits beside the parent menu, inside the window. */
+  anchor?: Anchor;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const [sub, setSub] = useState<{ index: number; top: number; left: number } | null>(null);
+  const [sub, setSub] = useState<{ index: number; anchor: Anchor } | null>(null);
+  const [placed, setPlaced] = useState<{ top: number; left: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!anchor || !root.current) return;
+    const { offsetWidth: w, offsetHeight: h } = root.current;
+    const overlap = 4;
+    // Beside the parent menu: to its right, or to its left when the right side has no room.
+    const right = anchor.right - overlap;
+    const left = right + w <= window.innerWidth - 8 ? right : Math.max(8, anchor.left - w + overlap);
+    // First item level with the parent item, then kept inside the window.
+    const top = Math.max(8, Math.min(anchor.top - 5, window.innerHeight - h - 8));
+    setPlaced({ top, left });
+  }, [anchor]);
 
   useEffect(() => {
     if (autoFocus) root.current?.querySelector<HTMLButtonElement>(".menu-item:not(:disabled)")?.focus();
@@ -306,7 +324,13 @@ function MenuList({
   };
 
   return (
-    <div className={cx("menu-list", className)} role="menu" ref={root} style={style} onKeyDown={onKey}>
+    <div
+      className={cx("menu-list", className)}
+      role="menu"
+      ref={root}
+      style={anchor ? { top: placed?.top ?? anchor.top, left: placed?.left ?? anchor.right, visibility: placed ? undefined : "hidden" } : style}
+      onKeyDown={onKey}
+    >
       {items.map((item, i) => {
         if (item === "separator") return <div key={`sep-${i}`} className="menu-sep" role="separator" />;
         if ("heading" in item) return <div key={`h-${i}`} className="menu-heading">{item.heading}</div>;
@@ -319,9 +343,10 @@ function MenuList({
             disabled={item.disabled}
             onMouseEnter={(e) => {
               if (!hasSub) return setSub(null);
-              const r = e.currentTarget.getBoundingClientRect();
-              const host = root.current!.getBoundingClientRect();
-              setSub({ index: i, top: r.top - host.top - 5, left: host.width - 4 });
+              if (sub?.index === i) return;
+              const item = e.currentTarget.getBoundingClientRect();
+              const menu = root.current!.getBoundingClientRect();
+              setSub({ index: i, anchor: { top: item.top, left: menu.left, right: menu.right } });
             }}
             onClick={() => {
               if (hasSub) return;
@@ -345,7 +370,7 @@ function MenuList({
       {sub && (() => {
         const item = items[sub.index];
         if (typeof item !== "object" || "heading" in item || !item.submenu) return null;
-        return <MenuList items={item.submenu} onClose={onClose} autoFocus={false} className="submenu" style={{ top: sub.top, left: sub.left }} />;
+        return <MenuList items={item.submenu} onClose={onClose} autoFocus={false} className="submenu" anchor={sub.anchor} />;
       })()}
     </div>
   );
