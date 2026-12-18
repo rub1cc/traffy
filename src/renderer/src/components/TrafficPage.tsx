@@ -6,7 +6,7 @@ import type { TrafficView, ViewUpdate } from "../App";
 import { bridge, engine, useTrafficWindow } from "../lib/engine";
 import type { Page } from "../lib/nav";
 import { cx, isMac, mod, usePref } from "../lib/util";
-import { flowMenu } from "./actions";
+import { flowMenu, onReveal } from "./actions";
 import { Inspector } from "./Inspector";
 import { RichFilterBar } from "./RichFilterBar";
 import { TrafficTable } from "./TrafficTable";
@@ -264,6 +264,7 @@ export function TrafficPage({
     engine.send("select", id);
   }, []);
   useEffect(() => engine.on("reconnect", () => engine.send("select", selectedId)), [selectedId]);
+  useEffect(() => onReveal((id) => select(id)), [select]);
   useEffect(() => () => engine.send("select", null), []);
 
   // Clicking the active layout button hides the inspector; the other one moves it.

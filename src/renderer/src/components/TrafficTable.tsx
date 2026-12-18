@@ -234,6 +234,18 @@ export function TrafficTable({
     else if (top + ROW > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW - el.clientHeight;
   }, []);
 
+  // When the selection changes from outside the table (a replay, "Replay of #N"), scroll it into view
+  // once the engine reports where it is. Clicks and arrow keys are already in view, so this is a no-op for them.
+  const reveal = useRef<number | null>(null);
+  useEffect(() => {
+    reveal.current = selectedId;
+  }, [selectedId]);
+  useEffect(() => {
+    if (reveal.current === null || reveal.current !== selectedId || !win || win.selectedIndex < 0) return;
+    reveal.current = null;
+    scrollToIndex(win.selectedIndex);
+  }, [win, selectedId, scrollToIndex]);
+
   const onRowMouseDown = useCallback(
     (e: React.MouseEvent, f: FlowRow, index: number) => {
       if (e.button !== 0) return;

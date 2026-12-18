@@ -36,6 +36,11 @@ export class ReplayRegistry {
     return token;
   }
 
+  isPending(token: string): boolean {
+    this.prune(Date.now());
+    return this.pending.has(token);
+  }
+
   /** Called by the proxy. Returns the original flow id if this token is ours (and still fresh). */
   claim(token: string, flowId: number): number | undefined {
     const now = Date.now();
@@ -53,6 +58,19 @@ export class ReplayRegistry {
     const c = this.created.get(token);
     this.created.delete(token);
     return c?.flowId;
+  }
+}
+
+/**
+ * The roots the proxy itself trusts upstream: the process default, which the Engine widens to the OS
+ * store. So a server whose certificate only the OS trusts (mkcert, a company CA) replays the same way
+ * it was captured, even when the tunnel is passed through rather than decrypted.
+ */
+function trustedRoots(): readonly string[] {
+  try {
+    return tls.getCACertificates("default");
+  } catch {
+    return tls.rootCertificates;
   }
 }
 
@@ -180,7 +198,8 @@ export async function sendReplay(req: EditableRequest, opts: ReplayOptions): Pro
       port: opts.port,
       method: "CONNECT",
       path: target,
-      headers: { Host: target },
+      // The token on CONNECT tells the proxy to decrypt this tunnel (it can't see the inner request yet).
+      headers: opts.token ? { Host: target, [REPLAY_HEADER]: opts.token } : { Host: target },
       agent: false,
     });
     connect.on("error", fail);
@@ -193,7 +212,7 @@ export async function sendReplay(req: EditableRequest, opts: ReplayOptions): Pro
       const secure = tls.connect({
         socket,
         servername: net.isIP(hostname) ? undefined : hostname,
-        ca: [opts.caPem, ...tls.rootCertificates],
+        ca: [opts.caPem, ...trustedRoots()],
         ALPNProtocols: ["http/1.1"],
       });
       sockets.push(secure);

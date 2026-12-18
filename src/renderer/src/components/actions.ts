@@ -1,5 +1,5 @@
 // Actions shared by the traffic list, the inspector and the sidebar.
-import type { AccessAction, EngineState, FlowRow, FlowTag, RuleSet } from "@shared/types";
+import type { AccessAction, CopyFormat, EngineState, FlowRow, FlowTag, RuleSet } from "@shared/types";
 import { newAccessRule, newBreakpoint, newMapLocal, newMatcher, newRewrite } from "@shared/rules";
 import { bridge, engine } from "../lib/engine";
 import type { Page, ToolsTab } from "../lib/nav";
@@ -94,17 +94,55 @@ export const TAG_SHORT: Record<FlowTag, string> = {
   Blocked: "Block",
 };
 
-export async function copyCurl(id: number): Promise<void> {
-  const c = await engine.call("curl", id);
-  if (c) {
-    bridge.copy(c);
-    notify("Copied as cURL.");
+async function copyAs(ids: number[], format: CopyFormat, done: string): Promise<void> {
+  const r = await engine.call("copyAs", ids, format);
+  if ("error" in r) return notify(r.error, "warning");
+  bridge.copy(r.text);
+  notify(done);
+}
+
+/** The Copy submenu for one request, or for several (only the formats that combine). */
+export function copyMenu(flows: Pick<FlowRow, "id" | "isTunnel" | "status">[]): MenuItem {
+  const ids = flows.map((f) => f.id);
+  const n = ids.length;
+  const one = n === 1 ? flows[0] : null;
+  const item = (format: CopyFormat, label: string, done: string, disabled = false): MenuItem => ({
+    label,
+    disabled,
+    onSelect: () => void copyAs(ids, format, done),
+  });
+  const as = (format: CopyFormat, name: string) =>
+    item(format, n > 1 ? `Copy ${n} as ${name}` : `Copy as ${name}`, n > 1 ? `Copied ${n} requests as ${name}.` : `Copied as ${name}.`);
+  const url = item("url", n > 1 ? `Copy ${n} URLs` : "Copy URL", n > 1 ? `Copied ${n} URLs.` : "Copied URL.");
+  // An encrypted tunnel has a host but no request to repeat.
+  if (one?.isTunnel) return { label: "Copy", icon: "copy", submenu: [url] };
+  const submenu: MenuItem[] = [url, as("curl", "cURL"), as("powershell", "PowerShell"), as("fetch", "fetch"), as("fetch-node", "fetch (Node.js)")];
+  if (one) {
+    submenu.push(
+      "separator",
+      item("request-headers", "Copy request headers", "Copied request headers."),
+      item("response-headers", "Copy response headers", "Copied response headers.", one.status === undefined),
+      item("request-body", "Copy request body", "Copied request body."),
+      item("response-body", "Copy response body", "Copied response body.", one.status === undefined)
+    );
   }
+  submenu.push("separator", as("har", "HAR"));
+  return { label: "Copy", icon: "copy", submenu };
+}
+
+const revealers = new Set<(id: number) => void>();
+/** The traffic page selects (and scrolls to) a request when asked, e.g. a replay that just finished. */
+export function onReveal(fn: (id: number) => void): () => void {
+  revealers.add(fn);
+  return () => revealers.delete(fn);
 }
 
 export async function replay(id: number): Promise<void> {
   const r = await engine.call("replay", id);
-  if (!r.ok) notify(r.message ?? "Replay failed.", "error");
+  if (!r.ok) return notify(r.message ?? "Replay failed.", "error");
+  if (r.flowId === undefined) return notify("Replayed.");
+  for (const fn of revealers) fn(r.flowId);
+  notify(`Replayed as #${r.flowId}.`);
 }
 
 /** The right-click menu of one or more requests. */
@@ -118,8 +156,7 @@ export function flowMenu(
   const f = flows.length === 1 ? flows[0] : null;
   if (f) {
     items.push(
-      { label: "Copy URL", icon: "copy", onSelect: () => bridge.copy(urlOf(f)) },
-      { label: "Copy as cURL", onSelect: () => void copyCurl(f.id) }
+      copyMenu([f])
     );
     if (!f.isTunnel) items.push({ label: "Replay", icon: "replay", onSelect: () => void replay(f.id) });
     items.push("separator");
@@ -168,7 +205,7 @@ export function flowMenu(
   }
   if (flows.length) {
     items.push(
-      { label: flows.length > 1 ? `Copy ${flows.length} URLs` : "Copy URLs", onSelect: () => bridge.copy(flows.map(urlOf).join("\n")) },
+      ...(f ? [] : [copyMenu(flows)]),
       {
         label: flows.length > 1 ? `Export ${flows.length} as HAR…` : "Export as HAR…",
         icon: "download",

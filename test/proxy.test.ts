@@ -38,6 +38,7 @@ const host: ProxyHost = {
   cancelPause: () => {},
   learnedPinned: () => {},
   claimReplay: () => undefined,
+  isReplay: () => false,
 };
 
 const proxy = new ProxyServer(ca, new Throttle(), null, host);

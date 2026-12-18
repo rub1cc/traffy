@@ -77,6 +77,10 @@ export interface ProxyHost {
   cancelPause(flowId: number): void;
   learnedPinned(host: string): void;
   claimReplay(token: string, flowId: number): number | undefined;
+  /** Whether this X-Traffy-Replay token is one Traffy issued and hasn't used yet (checked, not claimed). */
+  isReplay(token: string): boolean;
+  /** The app of a captured flow, so its replay is listed under the same app rather than as Traffy's own request. */
+  replayApp?(originalId: number): AppIdentity | undefined;
 }
 
 const describe = (e: unknown): string => {
@@ -329,6 +333,9 @@ export class ProxyServer {
     flow.requestHeaders = headers;
     if (this.throttle.current) flow.tags.add("Throttled");
     this.attachApp(conn, flow);
+    // Traffy sent it, but on the original app's behalf: keep it in that app's list, filters and rules.
+    const app = flow.replayOf !== undefined ? this.host.replayApp?.(flow.replayOf) : undefined;
+    if (app) flow.app = app;
     return flow;
   }
 
@@ -340,8 +347,7 @@ export class ProxyServer {
     let rules = this.host.rules();
     await this.awaitApp(conn, rules.blocksNeedApp);
     rules = this.host.rules();
-    const flow = this.startFlow(conn, req, parsed.target, parsed.path);
-    flow.app = conn.app;
+    const flow = this.startFlow(conn, req, parsed.target, parsed.path); // sets flow.app
     res.on("close", () => {
       if (!res.writableFinished && !flow.isFinished) {
         flow.fail("Client closed the connection");
@@ -758,6 +764,10 @@ export class ProxyServer {
   }
 
   private async connect(conn: Conn, req: http.IncomingMessage, socket: net.Socket, head: Buffer, host: string, port: number) {
+    // Traffy's own replay of a request it already decrypted: decrypt it again, whatever the app,
+    // Allow List or pinning state, so the replay is recorded and sees the same server.
+    const token = req.headers[REPLAY_HEADER.toLowerCase()];
+    const isReplay = typeof token === "string" && this.host.isReplay(token);
     let rules = this.host.rules();
     await this.awaitApp(conn, rules.needsAppAtConnect);
     rules = this.host.rules();
@@ -781,7 +791,7 @@ export class ProxyServer {
     const data = await first;
     if (!data) return;
     if (data[0] === 0x16) {
-      const reason = this.passthroughReason(host, port, conn.app, rules);
+      const reason = isReplay ? null : this.passthroughReason(host, port, conn.app, rules);
       if (reason) return this.tunnel(conn, socket, data, host, port, reason);
       socket.unshift(data);
       return this.decrypt(conn, socket, host, port);

@@ -2,6 +2,7 @@ import * as path from "node:path";
 import * as tls from "node:tls";
 import type { EngineApi } from "@shared/api";
 import type {
+  CopyFormat,
   ActionResult,
   BreakpointDecision,
   EditableRequest,
@@ -19,7 +20,7 @@ import type {
 } from "@shared/types";
 import { newId } from "@shared/rules";
 import { CertificateAuthority } from "./ca";
-import { decodedBody } from "./decode";
+import { asText, decodedBody } from "./decode";
 import type { Flow } from "./flow";
 import type { McpHost, McpStatus } from "./mcp/host";
 import { curlCommand, harDocument } from "./mcp/json";
@@ -29,6 +30,7 @@ import { ProxyServer, type Decryption, type ProxyHost } from "./proxy";
 import { ProcessResolver } from "./resolver";
 import { CompiledRules } from "./rules";
 import { Persistence } from "./settings";
+import { fetchFor, headerBlock, powershellFor } from "./snippets";
 import { FlowStore } from "./store";
 import { Throttle } from "./throttle";
 
@@ -169,6 +171,8 @@ export class Engine implements McpHost, EngineApi {
         this.emit("pinned", host);
       },
       claimReplay: (token, flowId) => this.replays.claim(token, flowId),
+      isReplay: (token) => this.replays.isPending(token),
+      replayApp: (id) => this.store.get(id)?.app,
     };
   }
 
@@ -342,9 +346,41 @@ export class Engine implements McpHost, EngineApi {
 
   // ---------- EngineApi: exporting ----------
 
-  curl(id: number): string | null {
-    const f = this.store.get(id);
-    return f ? curlCommand(f) : null;
+  copyAs(ids: number[], format: CopyFormat): { text: string } | { error: string } {
+    const flows = ids.map((id) => this.store.get(id)).filter((f): f is Flow => !!f && (format === "url" || !f.isTunnel));
+    if (!flows.length) return { error: "These requests are no longer available." };
+    if (format === "har") return { text: JSON.stringify(harDocument(flows), null, 2) };
+    const request = (f: Flow) => ({ method: f.method, url: f.url, headers: f.requestHeaders, body: f.requestBody.bytes });
+    const many = (fn: (f: Flow) => string, sep: string) => ({ text: flows.map(fn).join(sep) });
+    switch (format) {
+      case "url":
+        return many((f) => f.url, "\n");
+      case "curl":
+        return many((f) => curlCommand(f), "\n\n");
+      case "powershell":
+        return many((f) => powershellFor(request(f)), "\n\n");
+      case "fetch":
+        return many((f) => fetchFor(request(f), "browser"), "\n\n");
+      case "fetch-node":
+        return many((f) => fetchFor(request(f), "node"), "\n\n");
+    }
+    const f = flows[0];
+    switch (format) {
+      case "request-headers":
+        return { text: headerBlock(`${f.method} ${f.path} HTTP/1.1`, f.requestHeaders) };
+      case "response-headers":
+        if (f.status === undefined) return { error: "There's no response yet." };
+        return { text: headerBlock(`HTTP/1.1 ${f.status} ${f.statusText ?? ""}`.trimEnd(), f.responseHeaders) };
+      case "request-body":
+      case "response-body": {
+        const req = format === "request-body";
+        const bytes = decodedBody(req ? f.requestBody.bytes : f.responseBody.bytes, req ? f.requestHeaders : f.responseHeaders);
+        if (!bytes.length) return { error: req ? "This request has no body." : "This response has no body." };
+        const text = asText(bytes);
+        return text === null ? { error: "The body is binary. Use Save in the Body tab instead." } : { text };
+      }
+    }
+    return { error: "Unknown copy format." };
   }
 
   urls(ids: number[]): string[] {
@@ -464,8 +500,8 @@ export class Engine implements McpHost, EngineApi {
     if (!this.proxyState.running) return { ok: false, message: this.proxyState.error ?? "Traffy's proxy isn't running." };
     const req: EditableRequest = { method: f.method, url: f.url, headers: f.requestHeaders, body: f.requestBody.bytes };
     try {
-      await sendReplay(req, { port: this.proxyState.port, token: this.replays.register(f.id), registry: this.replays, caPem: this.ca.pem, timeoutMs: 60_000 });
-      return { ok: true };
+      const r = await sendReplay(req, { port: this.proxyState.port, token: this.replays.register(f.id), registry: this.replays, caPem: this.ca.pem, timeoutMs: 60_000 });
+      return { ok: true, flowId: r.flowId };
     } catch (e) {
       return { ok: false, message: (e as Error).message };
     }

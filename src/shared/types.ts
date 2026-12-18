@@ -8,6 +8,19 @@ export interface HeaderField {
 
 export type FlowState = "pending" | "paused" | "receiving" | "completed" | "tunnel" | "failed";
 
+/** What "Copy" puts on the clipboard. The first five and "har" work on several requests at once. */
+export type CopyFormat =
+  | "url"
+  | "curl"
+  | "powershell"
+  | "fetch"
+  | "fetch-node"
+  | "har"
+  | "request-headers"
+  | "response-headers"
+  | "request-body"
+  | "response-body";
+
 export type FlowTag = "Map Local" | "Rewritten" | "Breakpoint" | "Aborted" | "Throttled" | "Replayed" | "Blocked";
 
 export type ContentCategory =
@@ -369,4 +382,6 @@ export interface OverviewStats {
 export interface ActionResult {
   ok: boolean;
   message?: string;
+  /** For a replay: the new request's id. */
+  flowId?: number;
 }

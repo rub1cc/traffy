@@ -744,6 +744,7 @@ describe("replay", () => {
     const proxyHost = new FakeHost(path.join(dir, "data"));
     const proxyMcp = new McpServer(proxyHost);
     let proxy: ProxyServer;
+    let passThrough = false;
     let upstream: http.Server;
     let secure: https.Server;
     let upPort = 0;
@@ -783,12 +784,14 @@ describe("replay", () => {
       securePort = (secure.address() as net.AddressInfo).port;
       proxy = new ProxyServer(ca, new Throttle(), null, {
         rules: () => proxyHost.compiled,
-        decryption: () => ({ enabled: true, caTrusted: true, bypass: [], pinned: new Set() }),
+        decryption: () => ({ enabled: true, caTrusted: true, bypass: [], pinned: passThrough ? new Set(["localhost"]) : new Set() }),
         publish: (f) => proxyHost.publish(f),
         pause: async () => ({ kind: "abort" }),
         cancelPause: () => {},
         learnedPinned: () => {},
         claimReplay: (t, id) => proxyHost.replays.claim(t, id),
+        isReplay: (t) => proxyHost.replays.isPending(t),
+        replayApp: (id) => proxyHost.store.get(id)?.app,
       });
       await proxy.listen(0);
       proxyHost.proxyPort = proxy.port;
@@ -801,6 +804,38 @@ describe("replay", () => {
       await proxy.close();
       upstream.close();
       secure.close();
+    });
+
+    it("decrypts a replay even where the host is passed through, and trusts the roots the proxy trusts", async () => {
+      passThrough = true; // e.g. an Allow List rule naming another app, or a host learned as pinned
+      try {
+        // The captured original, made by an app. Its replay should be listed under that app, not Traffy.
+        const original = new Flow(900, "https", "localhost", securePort, "GET", "/secure");
+        original.app = { id: "/Applications/Dia.app", name: "Dia", isBundle: true };
+        original.complete();
+        proxyHost.publish(original);
+        const reg = proxyHost.replays;
+        const token = reg.register(original.id);
+        const r = await sendReplay(
+          { method: "GET", url: `https://localhost:${securePort}/secure`, headers: [], body: new Uint8Array() },
+          { port: proxy.port, caPem: ca.pem, token, registry: reg, timeoutMs: 5000 }
+        );
+        expect(r.status).toBe(200);
+        expect(r.flowId).toBeDefined(); // recorded, so it was decrypted
+        expect(proxyHost.store.get(r.flowId!)?.replayOf).toBe(original.id);
+        expect(proxyHost.store.get(r.flowId!)?.app?.name).toBe("Dia");
+
+        // Without a valid token the tunnel passes through: the replay meets the server's own certificate,
+        // signed by a root only the "OS" trusts here. It must still verify.
+        const plain = await sendReplay(
+          { method: "GET", url: `https://localhost:${securePort}/secure`, headers: [], body: new Uint8Array() },
+          { port: proxy.port, caPem: ca.pem, timeoutMs: 5000 }
+        );
+        expect(plain.status).toBe(200);
+        expect(plain.flowId).toBeUndefined();
+      } finally {
+        passThrough = false;
+      }
     });
 
     it("sends plain HTTP and HTTPS through the proxy", async () => {

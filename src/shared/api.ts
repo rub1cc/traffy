@@ -2,6 +2,7 @@
 import type {
   ActionResult,
   BreakpointDecision,
+  CopyFormat,
   EngineState,
   FlowDetail,
   Groups,
@@ -29,9 +30,10 @@ export interface EngineApi {
   snapshot(): { state: EngineState; groups: Groups };
 
   // exporting
-  curl(id: number): string | null;
   urls(ids: number[]): string[];
   har(ids: number[]): string;
+  /** Requests as text for the clipboard. Fails with a message, e.g. for a binary body. */
+  copyAs(ids: number[], format: CopyFormat): { text: string } | { error: string };
   /** Full decoded body, for saving to a file. */
   body(id: number, which: "request" | "response"): { bytes: Uint8Array; name: string } | null;
   /** Captured responses for these URLs (latest 2xx each, decoded), for rendering an HTML preview offline. */

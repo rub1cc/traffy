@@ -17,7 +17,9 @@ app that made it, and you can answer it with your own data, edit it mid-flight, 
 - **Breakpoints**: pause a request or response, edit it, then let it continue.
 - **Block List & Allow List**: hide noise, block hosts or apps, or show only what you care about.
 - **Network conditions**: try your app on 3G, Edge or a custom slow connection.
-- **Replay**, **copy as cURL**, **HAR export**, and an **Overview** with charts.
+- **Replay**, **HAR export**, and an **Overview** with charts.
+- **Copy** any request as cURL, PowerShell or fetch (browser or Node.js), or copy its headers, body or HAR.
+  Select several requests to copy them all at once.
 - **AI agents (MCP)**: let coding agents read and mock traffic, only if you allow it.
 
 ## Run it locally

@@ -5,7 +5,7 @@ import { bridge, useDetail } from "../lib/engine";
 import type { Page } from "../lib/nav";
 import { methodColor, statusColor, statusLabel, TAG_ICON, tagColor } from "../lib/flowfmt";
 import { cx, usePref, utf8 } from "../lib/util";
-import { addBreakpoint, addMapLocal, addRewrite, copyCurl, decryptHost, replay, TAG_SHORT, TAG_TAB, urlOf } from "./actions";
+import { addBreakpoint, addMapLocal, addRewrite, copyMenu, decryptHost, replay, TAG_SHORT, TAG_TAB, urlOf } from "./actions";
 import { BodyView, KeyValues } from "./BodyView";
 import { AppIcon } from "./Sidebar";
 import { Button, Empty, Icon, Menu, notify, Segmented } from "./ui";
@@ -189,8 +189,7 @@ export function Inspector({
           <Menu
             size="sm"
             items={[
-              { label: "Copy URL", icon: "copy", onSelect: () => bridge.copy(urlOf(d)) },
-              { label: "Copy as cURL", onSelect: () => void copyCurl(d.id) },
+              copyMenu([d]),
               ...(!d.isTunnel ? [{ label: "Replay", icon: "replay", onSelect: () => void replay(d.id) }] : []),
               "separator" as const,
               ...(!d.isTunnel
