@@ -44,6 +44,14 @@ const paths: Record<string, ReactNode> = {
   close: <path d="M5 5l10 10M15 5L5 15" />,
   swap: <path d="M4 7h11M12 4l3 3-3 3M16 13H5M8 10l-3 3 3 3" />,
   transfer: <path d="M7 16V4M4 7l3-3 3 3M13 4v12M10 13l3 3 3-3" />,
+  hourglass: <path d="M6 3h8M6 17h8M7 3v2.5L10 9l3-3.5V3M7 17v-2.5L10 11l3 3.5V17" />,
+  layers: (
+    <>
+      <path d="M10 3 3 6.5 10 10l7-3.5L10 3Z" />
+      <path d="m3 10 7 3.5 7-3.5" />
+      <path d="m3 13.5 7 3.5 7-3.5" />
+    </>
+  ),
   timer: (
     <>
       <circle cx="10" cy="11" r="6" />
@@ -376,7 +384,7 @@ function MenuList({
   );
 }
 
-function useDismiss(open: boolean, close: () => void, root: React.RefObject<HTMLElement | null>, popup?: React.RefObject<HTMLElement | null>) {
+export function useDismiss(open: boolean, close: () => void, root: React.RefObject<HTMLElement | null>, popup?: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!open) return;
     const inside = (t: EventTarget | null) => root.current?.contains(t as Node) || popup?.current?.contains(t as Node);

@@ -100,7 +100,7 @@ to `127.0.0.1:9090` by hand.
 
 ### Layout
 
-- **Overview** (top of the sidebar, ⌘0 / Ctrl+0): click an app or domain to jump to its requests.
+- **Overview** (top of the sidebar, ⌘0 / Ctrl+0): click an app or domain to jump to its requests. Use the **Add chart** card to add Response times, Errors by domain, Largest responses, Slowest requests or HTTPS decryption, and right-click any chart to remove it or to reset to the default charts. Clicking a largest response opens that request.
 - **Request details** sit on the right or at the bottom: use the two panel buttons at the top right of the toolbar
   (⌥⌘] / ⌥⌘[). Clicking the active one hides the panel. Drag the divider to resize; the size is remembered.
 - Columns can be resized, reordered by dragging, and shown or hidden from the header's right-click menu.

@@ -2,17 +2,44 @@
 // Chart colours follow the dataviz method: download/upload use validated categorical
 // slots (blue #338ced, orange #e76624 pass CVD and contrast on the #111 surface);
 // request results use the status tokens and always come with a label.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { EngineState, FilterRule, OverviewStats, TrafficScope } from "@shared/types";
 import { bytes, clock, count, duration, percent, span } from "@shared/format";
 import { newFilterRule } from "@shared/filter";
 import { engine } from "../lib/engine";
-import { cx } from "../lib/util";
+import { cx, usePref } from "../lib/util";
 import { AppIcon } from "./Sidebar";
-import { Button, Empty, Icon } from "./ui";
+import { Button, Empty, Icon, useContextMenu, useDismiss, type MenuItem } from "./ui";
 
 const DOWN = "#338ced";
 const UP = "#e76624";
+// HTTPS chart: the same validated blue/orange pair (blue/purple fails the colour-blind check);
+// plain HTTP is a neutral, always labelled.
+const SEALED = {
+  decrypted: { color: DOWN, label: "Decrypted HTTPS" },
+  encrypted: { color: UP, label: "Not decrypted" },
+  plain: { color: "var(--faint)", label: "Plain HTTP" },
+} as const;
+
+// ---------- the charts you can add or remove ----------
+
+type ChartId = "requests" | "bandwidth" | "status" | "apps" | "domains" | "types" | "timings" | "errors" | "largest" | "slowest" | "https";
+const CHARTS: Record<ChartId, { title: string; about: string; icon: string; wide?: boolean }> = {
+  requests: { title: "Requests", about: "Requests over time: success, errors and in progress.", icon: "swap", wide: true },
+  bandwidth: { title: "Bandwidth", about: "Download and upload speed over time.", icon: "transfer", wide: true },
+  status: { title: "Status codes", about: "How responses ended: 2xx, 3xx, 4xx, 5xx or failed.", icon: "list" },
+  apps: { title: "Top apps", about: "The apps that move the most data.", icon: "grid" },
+  domains: { title: "Top domains", about: "The domains your apps call most often.", icon: "globe" },
+  types: { title: "Content types", about: "What the data is made of: JSON, images, scripts, media…", icon: "layers" },
+  timings: { title: "Response times", about: "How many requests finish under 100 ms, under 1 s, or take longer.", icon: "timer" },
+  errors: { title: "Errors by domain", about: "The domains with the most failed requests, and their error rate.", icon: "warning" },
+  largest: { title: "Largest responses", about: "The biggest downloads, to find heavy payloads.", icon: "download" },
+  slowest: { title: "Slowest requests", about: "The requests that took longest to finish, to find what holds things up.", icon: "hourglass" },
+  https: { title: "HTTPS decryption", about: "How much HTTPS Traffy can read, and the domains it can't yet.", icon: "lock" },
+};
+const ALL = Object.keys(CHARTS) as ChartId[];
+const DEFAULT_CHARTS: ChartId[] = ["requests", "bandwidth", "status", "apps", "domains", "types"];
 const RESULT = {
   ok: { color: "var(--green)", label: "Success" },
   bad: { color: "var(--red)", label: "Errors" },
@@ -276,6 +303,8 @@ function Panel({
   table,
   children,
   className,
+  onRemove,
+  onReset,
 }: {
   title: string;
   subtitle?: string;
@@ -283,10 +312,21 @@ function Panel({
   table?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  onRemove?: () => void;
+  onReset?: () => void;
 }) {
   const [asTable, setAsTable] = useState(false);
+  const openMenu = useContextMenu();
+  const onContextMenu = (e: React.MouseEvent) => {
+    if (!onRemove) return;
+    const items: MenuItem[] = [];
+    if (table) items.push({ label: asTable ? "Show chart" : "Show as table", icon: asTable ? "chart" : "list", onSelect: () => setAsTable(!asTable) }, "separator");
+    items.push({ label: "Remove from Overview", icon: "minus", onSelect: onRemove });
+    if (onReset) items.push({ label: "Reset to default charts", icon: "refresh", onSelect: onReset });
+    openMenu(e, items);
+  };
   return (
-    <section className={cx("panel", className)}>
+    <section className={cx("panel", className)} onContextMenu={onContextMenu}>
       <div className="panel-head">
         <div>
           <div className="panel-title">{title}</div>
@@ -364,8 +404,9 @@ function UsageRow({
   errors,
   onClick,
   tooltip,
+  tone,
 }: {
-  icon: React.ReactNode;
+  icon?: React.ReactNode;
   title: string;
   value: string;
   detail: string;
@@ -373,10 +414,11 @@ function UsageRow({
   errors: number;
   onClick: () => void;
   tooltip: string;
+  tone?: "bad" | "sealed";
 }) {
   return (
-    <button className="usage-row" onClick={onClick} title={tooltip}>
-      <span className="usage-icon">{icon}</span>
+    <button className={cx("usage-row", tone)} onClick={onClick} title={tooltip}>
+      {icon && <span className="usage-icon">{icon}</span>}
       <span className="usage-main">
         <span className="usage-line">
           <span className="usage-title">{title}</span>
@@ -397,16 +439,160 @@ function UsageRow({
   );
 }
 
+/** Horizontal bars for a short list of labelled amounts. One series, so no legend: the title names it. */
+function HBars({ rows }: { rows: { label: string; value: number; text: string; title: string }[] }) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  return (
+    <div className="hbars">
+      {rows.map((r) => (
+        <div key={r.label} className="hbar-row" title={r.title}>
+          <span className="hbar-label">{r.label}</span>
+          <span className="hbar-track">
+            {r.value > 0 && <span className="hbar" style={{ width: `${(r.value / max) * 100}%` }} />}
+            <span className="hbar-value">{r.text}</span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SimpleTable({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+  return (
+    <table className="viz-table">
+      <thead>
+        <tr>
+          {head.map((h) => (
+            <th key={h}>{h}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr key={i}>
+            {r.map((c, j) => (
+              <td key={j}>{c}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Small part of a whole: a segmented bar plus a labelled row per part. */
+function Parts({ parts, total }: { parts: { id: string; color: string; label: string; count: number }[]; total: number }) {
+  const shown = parts.filter((p) => p.count > 0);
+  return (
+    <>
+      <div className="seg-bar" role="img" aria-label={shown.map((p) => `${p.label} ${p.count}`).join(", ")}>
+        {shown.map((p) => (
+          <span key={p.id} style={{ flexGrow: p.count, background: p.color }} title={`${p.label}: ${count(p.count)} (${percent(p.count, total)})`} />
+        ))}
+      </div>
+      <div className="class-list">
+        {shown.map((p) => (
+          <div key={p.id} className="class-row">
+            <span className="viz-key round" style={{ background: p.color }} />
+            <span className="class-label">{p.label}</span>
+            <span className="class-count">{count(p.count)}</span>
+            <span className="class-pct">{percent(p.count, total)}</span>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+const pathName = (path: string) => (path.length > 1 ? path : "/");
+
+/** The dashed card at the end of the grid, and the list of charts it can add. */
+function AddChart({ available, onAdd, onReset }: { available: ChartId[]; onAdd: (id: ChartId) => void; onReset?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const root = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, close, root, pop);
+  useLayoutEffect(() => {
+    if (!open || !root.current || !pop.current) return setPos(null);
+    const r = root.current.getBoundingClientRect();
+    const w = pop.current.offsetWidth;
+    const h = pop.current.offsetHeight;
+    const below = r.top + 24 + h <= window.innerHeight - 8;
+    setPos({
+      left: Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8)),
+      top: below ? Math.max(8, r.top + 24) : Math.max(8, r.bottom - 24 - h),
+    });
+  }, [open, available.length]);
+
+  return (
+    <>
+      <button ref={root} className={cx("add-chart", open && "is-open")} onClick={() => setOpen((v) => !v)} aria-haspopup="dialog" aria-expanded={open}>
+        <Icon name="plus" size={16} />
+        Add chart
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={pop}
+            className="add-chart-pop"
+            role="dialog"
+            aria-label="Add a chart"
+            style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? "visible" : "hidden" }}
+          >
+            <div className="add-chart-head">Add a chart</div>
+            <div className="add-chart-list">
+              {available.map((id) => (
+                <button key={id} className="add-chart-item" onClick={() => onAdd(id)} title={`Add ${CHARTS[id].title} to the Overview`}>
+                  <span className="add-chart-icon">
+                    <Icon name={CHARTS[id].icon} size={15} />
+                  </span>
+                  <span className="add-chart-text">
+                    <span className="add-chart-title">{CHARTS[id].title}</span>
+                    <span className="add-chart-about">{CHARTS[id].about}</span>
+                  </span>
+                  <span className="add-chart-plus">
+                    <Icon name="plus" size={14} />
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className="add-chart-foot">
+              <span>Right-click a chart to remove it.</span>
+              {onReset && (
+                <button
+                  className="add-chart-reset"
+                  onClick={() => {
+                    onReset();
+                    close();
+                  }}
+                >
+                  Reset to defaults
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
+
 export function Overview({
   state,
   onScope,
   onFilter,
+  onOpen,
 }: {
   state: EngineState;
   onScope: (scope: TrafficScope) => void;
   onFilter: (rules: FilterRule[]) => void;
+  onOpen: (id: number) => void;
 }) {
   const [s, setS] = useState<OverviewStats | null>(null);
+  const [saved, setSaved] = usePref<string[]>("overviewCharts", DEFAULT_CHARTS);
+  const shown = ALL.filter((id) => saved.includes(id)).sort((a, b) => saved.indexOf(a) - saved.indexOf(b));
   useEffect(() => {
     let alive = true;
     const load = () =>
@@ -454,23 +640,20 @@ export function Overview({
     onFilter([{ ...r, field: "Status Code", op: "≥", value: "400" }]);
   };
 
-  return (
-    <div className="page overview">
-      {header}
-      <div className="overview-body">
-        <div className="stats">
-          <Stat icon="swap" label="Requests" value={count(s.total)} detail={s.pending ? `${count(s.pending)} in progress` : `${percent(s.successes, s.total)} succeeded`} />
-          <Stat icon="transfer" label="Data transferred" value={bytes(totalBytes, "0 B")} detail={`↓ ${bytes(s.bytesDown, "0 B")}  ↑ ${bytes(s.bytesUp, "0 B")}`} />
-          <button className="stat-button" onClick={errorFilter} title="Show failed requests">
-            <Stat icon="warning" label="Errors" value={count(s.errors)} detail={`${percent(s.errors, Math.max(1, s.total - s.pending))} of finished`} />
-          </button>
-          <Stat icon="timer" label="Average duration" value={s.avgDuration !== undefined ? duration(s.avgDuration) : "—"} detail={s.p95Duration !== undefined ? `p95 ${duration(s.p95Duration)}` : undefined} />
-          <Stat icon="grid" label="Apps" value={count(s.apps.length)} detail={`${count(s.domainCount)} domains`} />
-        </div>
+  const remove = (id: ChartId) => () => setSaved(shown.filter((x) => x !== id));
+  const isDefault = shown.length === DEFAULT_CHARTS.length && shown.every((id, i) => id === DEFAULT_CHARTS[i]);
+  const reset = isDefault ? undefined : () => setSaved(DEFAULT_CHARTS);
+  const available = ALL.filter((id) => !shown.includes(id));
+  const finished = Math.max(1, s.total - s.pending);
+  const httpsTotal = s.https.decrypted + s.https.encrypted + s.https.plain;
 
-        <div className="overview-grid two">
+  const chart = (id: ChartId) => {
+    const common = { key: id, title: CHARTS[id].title, onRemove: remove(id), onReset: reset };
+    switch (id) {
+      case "requests":
+        return (
           <Panel
-            title="Requests"
+            {...common}
             subtitle={`Started every ${span(s.bucketMs / 1000)}`}
             legend={[
               { color: RESULT.ok.color, label: "Success", value: count(s.successes) },
@@ -481,8 +664,11 @@ export function Overview({
           >
             <RequestsChart s={s} />
           </Panel>
+        );
+      case "bandwidth":
+        return (
           <Panel
-            title="Bandwidth"
+            {...common}
             subtitle={`Peak ${bytes(s.peakRate, "0 B")}/s · per ${span(s.bucketMs / 1000)}`}
             legend={[
               { color: DOWN, label: "Download", value: bytes(s.bytesDown, "0 B") },
@@ -492,27 +678,16 @@ export function Overview({
           >
             <BandwidthChart s={s} />
           </Panel>
-        </div>
-
-        <div className="overview-grid three">
-          <Panel title="Status codes" subtitle={`${count(s.total)} requests`}>
-            <div className="seg-bar" role="img" aria-label={s.statusClasses.map((c) => `${c.label} ${c.count}`).join(", ")}>
-              {s.statusClasses.map((c) => (
-                <span key={c.id} style={{ flexGrow: c.count, background: CLASS_COLOR[c.id] }} title={`${c.label}: ${count(c.count)} (${percent(c.count, s.total)})`} />
-              ))}
-            </div>
-            <div className="class-list">
-              {s.statusClasses.map((c) => (
-                <div key={c.id} className="class-row">
-                  <span className="viz-key round" style={{ background: CLASS_COLOR[c.id] }} />
-                  <span className="class-label">{c.label}</span>
-                  <span className="class-count">{count(c.count)}</span>
-                  <span className="class-pct">{percent(c.count, s.total)}</span>
-                </div>
-              ))}
-            </div>
+        );
+      case "status":
+        return (
+          <Panel {...common} subtitle={`${count(s.total)} requests`}>
+            <Parts parts={s.statusClasses.map((c) => ({ ...c, color: CLASS_COLOR[c.id] }))} total={s.total} />
           </Panel>
-          <Panel title="Top apps" subtitle="By data transferred">
+        );
+      case "apps":
+        return (
+          <Panel {...common} subtitle="By data transferred">
             <div className="usage-list">
               {s.apps.slice(0, 6).map((a) => (
                 <UsageRow
@@ -529,7 +704,10 @@ export function Overview({
               ))}
             </div>
           </Panel>
-          <Panel title="Top domains" subtitle="By number of requests">
+        );
+      case "domains":
+        return (
+          <Panel {...common} subtitle="By number of requests">
             <div className="usage-list">
               {s.domains.slice(0, 6).map((d) => (
                 <UsageRow
@@ -546,23 +724,167 @@ export function Overview({
               ))}
             </div>
           </Panel>
+        );
+      case "types": {
+        const top = s.types.slice(0, 6);
+        const rest = s.types.slice(6);
+        const rows = rest.length
+          ? [...top, { label: "Other", count: rest.reduce((n, t) => n + t.count, 0), bytes: rest.reduce((n, t) => n + t.bytes, 0) }]
+          : top;
+        const typed = s.types.reduce((n, t) => n + t.count, 0);
+        return (
+          <Panel
+            {...common}
+            subtitle="Finished responses by type"
+            table={<SimpleTable head={["Type", "Responses", "Data"]} rows={s.types.map((t) => [t.label, count(t.count), bytes(t.bytes, "0 B")])} />}
+          >
+            {rows.length ? (
+              <HBars rows={rows.map((t) => ({ label: t.label, value: t.count, text: count(t.count), title: `${t.label}: ${count(t.count)} responses (${percent(t.count, typed)}), ${bytes(t.bytes, "0 B")}` }))} />
+            ) : (
+              <div className="panel-empty">No finished responses yet.</div>
+            )}
+          </Panel>
+        );
+      }
+      case "timings": {
+        const timed = s.timings.reduce((n, t) => n + t.count, 0);
+        return (
+          <Panel
+            {...common}
+            subtitle={s.p50Duration !== undefined ? `Median ${duration(s.p50Duration)} · p95 ${duration(s.p95Duration ?? 0)}` : "Finished requests"}
+            table={<SimpleTable head={["Duration", "Requests", "Share"]} rows={s.timings.map((t) => [t.label, count(t.count), percent(t.count, Math.max(1, timed))])} />}
+          >
+            {timed ? (
+              <HBars rows={s.timings.map((t) => ({ label: t.label, value: t.count, text: count(t.count), title: `${t.label}: ${count(t.count)} requests (${percent(t.count, timed)})` }))} />
+            ) : (
+              <div className="panel-empty">No finished requests yet.</div>
+            )}
+          </Panel>
+        );
+      }
+      case "errors":
+        return (
+          <Panel {...common} subtitle={`${count(s.errors)} failed · ${percent(s.errors, finished)} of finished`}>
+            {s.errorDomains.length ? (
+              <div className="usage-list">
+                {s.errorDomains.slice(0, 6).map((d) => (
+                  <UsageRow
+                    key={d.id}
+                    tone="bad"
+                    icon={<Icon name="globe" size={15} />}
+                    title={d.id}
+                    value={`${count(d.errors)} failed`}
+                    detail={`${percent(d.errors, d.requests)} of ${count(d.requests)} requests`}
+                    fraction={d.errors / Math.max(1, s.errorDomains[0].errors)}
+                    errors={0}
+                    onClick={() => onScope({ kind: "host", host: d.id })}
+                    tooltip={`Show requests to ${d.id}`}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="panel-empty">
+                <Icon name="check" size={14} />
+                No failed requests.
+              </div>
+            )}
+          </Panel>
+        );
+      case "largest":
+        return (
+          <Panel {...common} subtitle="Response body size">
+            {s.largest.length ? (
+              <div className="usage-list">
+                {s.largest.slice(0, 6).map((f) => (
+                  <UsageRow
+                    key={f.id}
+                    title={pathName(f.path)}
+                    value={bytes(f.size, "0 B")}
+                    detail={`${f.host} · ${f.category}`}
+                    fraction={f.size / Math.max(1, s.largest[0].size)}
+                    errors={0}
+                    onClick={() => onOpen(f.id)}
+                    tooltip={`Open ${f.method} ${f.host}${f.path}`}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="panel-empty">No responses with a body yet.</div>
+            )}
+          </Panel>
+        );
+      case "slowest":
+        return (
+          <Panel {...common} subtitle="Time to finish">
+            {s.slowest.length ? (
+              <div className="usage-list">
+                {s.slowest.slice(0, 6).map((f) => (
+                  <UsageRow
+                    key={f.id}
+                    title={pathName(f.path)}
+                    value={duration(f.duration)}
+                    detail={`${f.host} · ${f.status !== undefined ? f.status : "Failed"}`}
+                    fraction={f.duration / Math.max(1, s.slowest[0].duration)}
+                    errors={0}
+                    onClick={() => onOpen(f.id)}
+                    tooltip={`Open ${f.method} ${f.host}${f.path}`}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="panel-empty">No finished requests yet.</div>
+            )}
+          </Panel>
+        );
+      case "https":
+        return (
+          <Panel {...common} subtitle={`${count(httpsTotal)} requests`}>
+            <Parts parts={(["decrypted", "encrypted", "plain"] as const).map((k) => ({ id: k, ...SEALED[k], count: s.https[k] }))} total={httpsTotal} />
+            {s.https.hosts.length > 0 && (
+              <div className="usage-list">
+                <div className="usage-heading">Not decrypted</div>
+                {s.https.hosts.slice(0, 4).map((h) => (
+                  <UsageRow
+                    key={h.id}
+                    tone="sealed"
+                    icon={<Icon name="lock" size={14} />}
+                    title={h.id}
+                    value={`${count(h.count)}`}
+                    detail="Open a request to see why"
+                    fraction={h.count / Math.max(1, s.https.hosts[0].count)}
+                    errors={0}
+                    onClick={() => onScope({ kind: "host", host: h.id })}
+                    tooltip={`Show requests to ${h.id}`}
+                  />
+                ))}
+              </div>
+            )}
+          </Panel>
+        );
+    }
+  };
+  const wide = shown.filter((id) => CHARTS[id].wide);
+  const small = shown.filter((id) => !CHARTS[id].wide);
+
+  return (
+    <div className="page overview">
+      {header}
+      <div className="overview-body">
+        <div className="stats">
+          <Stat icon="swap" label="Requests" value={count(s.total)} detail={s.pending ? `${count(s.pending)} in progress` : `${percent(s.successes, s.total)} succeeded`} />
+          <Stat icon="transfer" label="Data transferred" value={bytes(totalBytes, "0 B")} detail={`↓ ${bytes(s.bytesDown, "0 B")}  ↑ ${bytes(s.bytesUp, "0 B")}`} />
+          <button className="stat-button" onClick={errorFilter} title="Show failed requests">
+            <Stat icon="warning" label="Errors" value={count(s.errors)} detail={`${percent(s.errors, Math.max(1, s.total - s.pending))} of finished`} />
+          </button>
+          <Stat icon="timer" label="Average duration" value={s.avgDuration !== undefined ? duration(s.avgDuration) : "—"} detail={s.p95Duration !== undefined ? `p95 ${duration(s.p95Duration)}` : undefined} />
+          <Stat icon="grid" label="Apps" value={count(s.apps.length)} detail={`${count(s.domainCount)} ${s.domainCount === 1 ? "domain" : "domains"}`} />
         </div>
 
-        {s.types.length > 0 && (
-          <Panel title="Content types" subtitle="Responses by type" className="types-panel">
-            <div className="hbars">
-              {s.types.map((t) => (
-                <div key={t.label} className="hbar-row" title={`${t.label}: ${count(t.count)} (${percent(t.count, s.total)})`}>
-                  <span className="hbar-label">{t.label}</span>
-                  <span className="hbar-track">
-                    <span className="hbar" style={{ width: `${(t.count / s.types[0].count) * 100}%` }} />
-                    <span className="hbar-value">{count(t.count)}</span>
-                  </span>
-                </div>
-              ))}
-            </div>
-          </Panel>
-        )}
+        {wide.length > 0 && <div className="overview-grid two">{wide.map(chart)}</div>}
+        <div className="overview-grid three">
+          {small.map(chart)}
+          {available.length > 0 && <AddChart available={available} onAdd={(id) => setSaved([...shown, id])} onReset={reset} />}
+        </div>
       </div>
     </div>
   );

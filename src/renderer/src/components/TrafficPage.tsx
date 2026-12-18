@@ -264,7 +264,14 @@ export function TrafficPage({
     engine.send("select", id);
   }, []);
   useEffect(() => engine.on("reconnect", () => engine.send("select", selectedId)), [selectedId]);
-  useEffect(() => onReveal((id) => select(id)), [select]);
+  useEffect(
+    () =>
+      onReveal((id) => {
+        select(id);
+        setHidden(false);
+      }),
+    [select, setHidden]
+  );
   useEffect(() => () => engine.send("select", null), []);
 
   // Clicking the active layout button hides the inspector; the other one moves it.

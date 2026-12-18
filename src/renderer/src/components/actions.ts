@@ -131,17 +131,29 @@ export function copyMenu(flows: Pick<FlowRow, "id" | "isTunnel" | "status">[]): 
 }
 
 const revealers = new Set<(id: number) => void>();
+let pendingReveal: number | null = null;
 /** The traffic page selects (and scrolls to) a request when asked, e.g. a replay that just finished. */
 export function onReveal(fn: (id: number) => void): () => void {
   revealers.add(fn);
+  if (pendingReveal !== null) {
+    // Asked for before the traffic page was on screen (from the Overview, say).
+    fn(pendingReveal);
+    pendingReveal = null;
+  }
   return () => revealers.delete(fn);
+}
+
+/** Select a request on the traffic page, now or as soon as the page opens. */
+export function reveal(id: number): void {
+  if (revealers.size) for (const fn of revealers) fn(id);
+  else pendingReveal = id;
 }
 
 export async function replay(id: number): Promise<void> {
   const r = await engine.call("replay", id);
   if (!r.ok) return notify(r.message ?? "Replay failed.", "error");
   if (r.flowId === undefined) return notify("Replayed.");
-  for (const fn of revealers) fn(r.flowId);
+  reveal(r.flowId);
   notify(`Replayed as #${r.flowId}.`);
 }
 

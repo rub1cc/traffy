@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MenuCommand } from "@shared/api";
 import type { FilterRule, SortKey, TrafficScope, ViewQuery } from "@shared/types";
 import { newFilterRule } from "@shared/filter";
+import { reveal } from "./components/actions";
 import { BreakpointModal } from "./components/BreakpointModal";
 import { Onboarding } from "./components/Onboarding";
 import { Overview } from "./components/Overview";
@@ -154,6 +155,12 @@ export function App() {
               onFilter={(rules) => {
                 setPage({ kind: "traffic" });
                 update({ scope: { kind: "all" }, rules, showFilters: true });
+              }}
+              onOpen={(id) => {
+                // Show everything so the request is in the list, then select it.
+                setPage({ kind: "traffic" });
+                update({ scope: { kind: "all" }, search: "", rules: [newFilterRule()] });
+                reveal(id);
               }}
             />
           )}

@@ -376,7 +376,19 @@ export interface OverviewStats {
   apps: { id: string; app?: AppIdentity; name: string; requests: number; errors: number; bytes: number; up: number }[];
   domains: { id: string; requests: number; errors: number; bytes: number }[];
   domainCount: number;
-  types: { label: string; count: number }[];
+  types: { label: string; count: number; bytes: number }[];
+  /** Median finish time of finished requests, for the response-times chart. */
+  p50Duration?: number;
+  /** Finished requests by how long they took: under 100 ms, 100–300 ms, 300 ms–1 s, 1–3 s, 3 s or more. */
+  timings: { label: string; count: number }[];
+  /** Hosts with the most failed requests. */
+  errorDomains: { id: string; requests: number; errors: number }[];
+  /** The biggest responses, largest first. */
+  largest: { id: number; method: string; host: string; path: string; category: string; size: number }[];
+  /** The slowest finished requests, slowest first. */
+  slowest: { id: number; method: string; host: string; path: string; status?: number; duration: number }[];
+  /** How much HTTPS Traffy could read: decrypted, passed through still encrypted, or plain HTTP. */
+  https: { decrypted: number; encrypted: number; plain: number; hosts: { id: string; count: number }[] };
 }
 
 export interface ActionResult {

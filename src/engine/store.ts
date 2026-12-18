@@ -368,6 +368,11 @@ export class FlowStore {
       domains: [],
       domainCount: 0,
       types: [],
+      timings: [],
+      errorDomains: [],
+      largest: [],
+      slowest: [],
+      https: { decrypted: 0, encrypted: 0, plain: 0, hosts: [] },
     };
     if (!flows.length) return s;
     let first = Infinity;
@@ -391,7 +396,11 @@ export class FlowStore {
     const classes = new Map<string, number>();
     const apps = new Map<string, OverviewStats["apps"][number]>();
     const hosts = new Map<string, OverviewStats["domains"][number]>();
-    const types = new Map<string, number>();
+    const types = new Map<string, { count: number; bytes: number }>();
+    const sealed = new Map<string, number>();
+    const largest: OverviewStats["largest"] = [];
+    const slowest: OverviewStats["slowest"] = [];
+    const TOP = 8;
     for (const f of flows) {
       const b = s.buckets[Math.min(count - 1, Math.max(0, Math.floor((f.startedAt - s.origin) / s.bucketMs)))];
       const sent = f.isTunnel || f.isWebSocket ? f.bytesSent : f.requestBodySize;
@@ -437,12 +446,51 @@ export class FlowStore {
       h.bytes += sent + received;
       if (!pending && f.isError) h.errors++;
 
-      if (!pending && f.category !== "—") types.set(f.category, (types.get(f.category) ?? 0) + 1);
+      if (!pending && f.category !== "—") {
+        const t = types.get(f.category) ?? { count: 0, bytes: 0 };
+        t.count++;
+        t.bytes += received;
+        types.set(f.category, t);
+      }
+
+      if (f.isTunnel) {
+        s.https.encrypted++;
+        sealed.set(f.host, (sealed.get(f.host) ?? 0) + 1);
+      } else if (f.scheme === "https") s.https.decrypted++;
+      else s.https.plain++;
+
+      // Keep the top few by size with an insertion into a short sorted list: O(n·8), no full sort.
+      if (!f.isTunnel && !f.isWebSocket && received > 0 && (largest.length < TOP || received > largest[largest.length - 1].size)) {
+        const row = { id: f.id, method: f.method, host: f.host, path: f.pathOnly, category: f.category, size: received };
+        let i = largest.length;
+        while (i > 0 && largest[i - 1].size < received) i--;
+        largest.splice(i, 0, row);
+        if (largest.length > TOP) largest.pop();
+      }
+      const took = f.duration;
+      if (!pending && !f.isTunnel && !f.isWebSocket && took !== undefined && (slowest.length < TOP || took > slowest[slowest.length - 1].duration)) {
+        const row = { id: f.id, method: f.method, host: f.host, path: f.pathOnly, status: f.status, duration: took };
+        let i = slowest.length;
+        while (i > 0 && slowest[i - 1].duration < took) i--;
+        slowest.splice(i, 0, row);
+        if (slowest.length > TOP) slowest.pop();
+      }
     }
     if (durations.length) {
       s.avgDuration = durations.reduce((x, y) => x + y, 0) / durations.length;
       durations.sort((x, y) => x - y);
       s.p95Duration = durations[Math.min(durations.length - 1, Math.floor(durations.length * 0.95))];
+      s.p50Duration = durations[Math.floor((durations.length - 1) / 2)];
+      const edges: [number, string][] = [
+        [100, "Under 100 ms"],
+        [300, "100–300 ms"],
+        [1000, "300 ms–1 s"],
+        [3000, "1–3 s"],
+        [Infinity, "3 s or more"],
+      ];
+      const bins = edges.map(() => 0);
+      for (const d of durations) bins[edges.findIndex(([max]) => d < max)]++;
+      s.timings = edges.map(([, label], i) => ({ label, count: bins[i] }));
     }
     for (const b of s.buckets) s.peakRate = Math.max(s.peakRate, b.down / size, b.up / size);
     const order: [string, string][] = [
@@ -459,7 +507,15 @@ export class FlowStore {
     s.apps = [...apps.values()].sort((x, y) => y.bytes - x.bytes || y.requests - x.requests).slice(0, 20);
     s.domains = [...hosts.values()].sort((x, y) => y.requests - x.requests || y.bytes - x.bytes).slice(0, 20);
     s.domainCount = hosts.size;
-    s.types = [...types].map(([label, c]) => ({ label, count: c })).sort((x, y) => y.count - x.count);
+    s.types = [...types].map(([label, t]) => ({ label, count: t.count, bytes: t.bytes })).sort((x, y) => y.count - x.count);
+    s.errorDomains = [...hosts.values()]
+      .filter((h) => h.errors > 0)
+      .sort((x, y) => y.errors - x.errors || y.errors / y.requests - x.errors / x.requests)
+      .slice(0, 8)
+      .map(({ id, requests, errors }) => ({ id, requests, errors }));
+    s.largest = largest;
+    s.slowest = slowest;
+    s.https.hosts = [...sealed].map(([id, c]) => ({ id, count: c })).sort((x, y) => y.count - x.count).slice(0, 6);
     return s;
   }
 }
